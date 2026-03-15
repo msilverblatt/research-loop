@@ -8,7 +8,7 @@
  * Run: pmcp dev server.ts
  */
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, appendFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resource, run } from 'protomcp';
@@ -16,10 +16,14 @@ import { researchLoop } from '../../src/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TRAIN_SCRIPT = resolve(__dirname, 'train.py');
+const LOG_FILE = resolve(__dirname, 'experiments.jsonl');
 
 // Track the last train.py content to detect changes
 let lastTrainContent: string | null = null;
 let baselineMetrics: Record<string, number> | null = null;
+
+// Initialize empty log file
+writeFileSync(LOG_FILE, '');
 
 // Register the experiment workflow
 researchLoop({
@@ -94,16 +98,29 @@ researchLoop({
       }
     },
 
+    onPropose: (args: any) => {
+      const entry = {
+        event: 'propose',
+        id: null,
+        hypothesis: args.hypothesis,
+        timestamp: new Date().toISOString(),
+      };
+      appendFileSync(LOG_FILE, JSON.stringify(entry) + '\n');
+    },
+
     onLog: (experiment: any) => {
-      const line = [
-        experiment.id,
-        experiment.verdict ?? 'cancelled',
-        experiment.runResult?.accuracy ?? '-',
-        experiment.runResult?.f1 ?? '-',
-        experiment.runResult?.model ?? '-',
-        experiment.hypothesis.slice(0, 60),
-      ].join('\t');
-      console.error(`[log] ${line}`);
+      const entry = {
+        event: 'conclude',
+        id: experiment.id,
+        hypothesis: experiment.hypothesis,
+        verdict: experiment.verdict ?? 'cancelled',
+        accuracy: experiment.runResult?.accuracy ?? null,
+        f1: experiment.runResult?.f1 ?? null,
+        model: experiment.runResult?.model ?? null,
+        conclusion: experiment.conclusion,
+        timestamp: new Date().toISOString(),
+      };
+      appendFileSync(LOG_FILE, JSON.stringify(entry) + '\n');
     },
 
     getBaseline: () => baselineMetrics,

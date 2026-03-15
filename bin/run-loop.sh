@@ -10,6 +10,7 @@ GOAL="${3:-Improve the model accuracy and f1 score}"
 
 DIR="$(cd "$DIR" && pwd)"
 SERVER="$DIR/server.ts"
+LOG_FILE="$DIR/experiments.jsonl"
 
 if [ ! -f "$SERVER" ]; then
   echo "Error: No server.ts found in $DIR" >&2
@@ -41,8 +42,6 @@ cleanup() { rm -f "$MCP_CONFIG"; }
 trap cleanup EXIT
 
 # Allow all tools from the research-loop MCP server + file editing
-# Tool names use dots internally but MCP exposes them with various separators.
-# Use a permissive pattern to cover all naming conventions.
 ALLOWED_TOOLS="mcp__research-loop__experiment.propose"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.setup_and_run"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.conclude"
@@ -57,6 +56,25 @@ ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_discard"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_cancel"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,Read,Edit,Write"
 
+# Prompt — no output format instructions. The server logs everything.
+PROMPT="You are running autonomous experiments.
+
+Your goal: $GOAL
+
+Use the experiment workflow:
+1. Read iris://train-script to see the current training script
+2. Read experiment://history and experiment://baseline for context
+3. Call experiment.propose with a hypothesis
+4. Edit train.py with ONE focused change
+5. Call experiment.setup_and_run
+6. Review results, call experiment.conclude with verdict
+7. Call experiment.promote (if improved) or experiment.discard (if not)
+
+Rules:
+- One change at a time
+- Do not repeat what has been tried (check history)
+- If this is the first experiment, establish a baseline without changes"
+
 echo "==================================================="
 echo " research-loop"
 echo " Directory: $DIR"
@@ -65,64 +83,45 @@ echo " Goal:      $GOAL"
 echo "==================================================="
 echo ""
 
-# Write prompt template to a temp file to avoid quoting hell
-PROMPT_FILE=$(mktemp)
-trap 'rm -f "$MCP_CONFIG" "$PROMPT_FILE"' EXIT
-
 for i in $(seq 1 "$LOOPS"); do
-  echo "---------------------------------------------------"
-  echo " Experiment $i / $LOOPS"
-  echo "---------------------------------------------------"
+  echo "--- Experiment $i / $LOOPS ---"
 
-  cat > "$PROMPT_FILE" <<PEOF
-You are running experiment $i of $LOOPS.
-
-Your goal: $GOAL
-
-RULES:
-- You MUST use the experiment workflow tools (experiment.propose, experiment.setup_and_run, experiment.conclude, then experiment.promote or experiment.discard)
-- Read the iris://train-script resource to see the current state
-- Read experiment://history to see what has been tried before
-- Read experiment://baseline to see the current baseline metrics
-- State a CLEAR hypothesis about what you expect to change and why
-- Make ONE focused change to train.py per experiment
-- After seeing results, write a meaningful conclusion
-- If this is experiment 1, run the baseline first without making changes, then promote it
-
-IMPORTANT:
-- Only change ONE thing at a time
-- Do NOT repeat experiments that were already tried (check history)
-- Your hypothesis must be specific and testable
-- After concluding, choose promote (if improved) or discard (if not)
-
-When done, output a single summary line in this exact format:
-RESULT: [experiment_id] | [verdict] | [accuracy] | [f1] | [hypothesis_summary]
-PEOF
-
-  PROMPT=$(cat "$PROMPT_FILE")
-
-  # Run claude non-interactively with the MCP server
-  echo "  [starting claude...]"
-  RESULT=""
-  if RESULT=$(claude -p "$PROMPT" \
-    --mcp-config "$MCP_CONFIG" \
-    --allowedTools "$ALLOWED_TOOLS" \
-    2>&1); then
-    echo "  [claude finished]"
-  else
-    echo "  [claude exited with code $?]"
+  # Count log lines before this iteration
+  BEFORE=0
+  if [ -f "$LOG_FILE" ]; then
+    BEFORE=$(wc -l < "$LOG_FILE" | tr -d ' ')
   fi
 
-  if [ -z "$RESULT" ]; then
-    echo "  [no output from claude]"
-  else
-    # Extract and print the RESULT line
-    SUMMARY=$(echo "$RESULT" | grep "^RESULT:" | tail -1 || true)
-    if [ -n "$SUMMARY" ]; then
-      echo "$SUMMARY"
+  # Run claude — all experiment data captured by server in experiments.jsonl
+  claude -p "$PROMPT" \
+    --mcp-config "$MCP_CONFIG" \
+    --allowedTools "$ALLOWED_TOOLS" \
+    > /dev/null 2>&1 || true
+
+  # Read new log entries written by the server during this iteration
+  if [ -f "$LOG_FILE" ]; then
+    AFTER=$(wc -l < "$LOG_FILE" | tr -d ' ')
+    if [ "$AFTER" -gt "$BEFORE" ]; then
+      SKIP=$((BEFORE + 1))
+      tail -n +"$SKIP" "$LOG_FILE" | while IFS= read -r line; do
+        EVENT=$(echo "$line" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('event',''))" 2>/dev/null || echo "")
+        if [ "$EVENT" = "propose" ]; then
+          HYP=$(echo "$line" | python3 -c "import sys,json; print(json.load(sys.stdin).get('hypothesis',''))" 2>/dev/null || echo "?")
+          echo "  HYPOTHESIS: $HYP"
+        elif [ "$EVENT" = "conclude" ]; then
+          VERDICT=$(echo "$line" | python3 -c "import sys,json; print(json.load(sys.stdin).get('verdict',''))" 2>/dev/null || echo "?")
+          ACC=$(echo "$line" | python3 -c "import sys,json; print(json.load(sys.stdin).get('accuracy',''))" 2>/dev/null || echo "?")
+          F1=$(echo "$line" | python3 -c "import sys,json; print(json.load(sys.stdin).get('f1',''))" 2>/dev/null || echo "?")
+          MODEL=$(echo "$line" | python3 -c "import sys,json; print(json.load(sys.stdin).get('model',''))" 2>/dev/null || echo "?")
+          echo "  RESULT:     accuracy=$ACC  f1=$F1  model=$MODEL"
+          echo "  VERDICT:    $VERDICT"
+        fi
+      done
     else
-      echo "$RESULT" | tail -10
+      echo "  [no experiment data recorded]"
     fi
+  else
+    echo "  [no log file found]"
   fi
 
   echo ""
@@ -130,4 +129,19 @@ done
 
 echo "==================================================="
 echo " Done. $LOOPS experiments completed."
+echo ""
+if [ -f "$LOG_FILE" ]; then
+  echo " Full log: $LOG_FILE"
+  echo ""
+  # Print summary table
+  echo " ID         | Verdict      | Accuracy | F1     | Hypothesis"
+  echo " -----------|--------------|----------|--------|----------------------------------"
+  grep '"conclude"' "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do
+    python3 -c "
+import sys, json
+d = json.loads(sys.argv[1])
+print(f\" {d.get('id','?'):10s} | {d.get('verdict','?'):12s} | {str(d.get('accuracy','?')):8s} | {str(d.get('f1','?')):6s} | {d.get('hypothesis','')[:34]}\")
+" "$line" 2>/dev/null || true
+  done
+fi
 echo "==================================================="
