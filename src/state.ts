@@ -2,6 +2,7 @@ import type { ExperimentState, ExperimentSummary, Verdict } from './types.js';
 
 interface StateManagerOptions {
   maxHistory?: number;
+  startCounter?: number;
 }
 
 export class ExperimentStateManager {
@@ -10,12 +11,13 @@ export class ExperimentStateManager {
   private _current: ExperimentState | null = null;
   private _history: ExperimentSummary[] = [];
   private _baseline: unknown = undefined;
-  private _counter = 0;
+  private _counter: number;
   private _conclusion: string | null = null;
   private _lastFinalized: ExperimentSummary | null = null;
 
   constructor(options: StateManagerOptions = {}) {
     this.maxHistory = options.maxHistory ?? 50;
+    this._counter = options.startCounter ?? 0;
   }
 
   create(hypothesis: string, proposeArgs?: Record<string, unknown>): ExperimentState {

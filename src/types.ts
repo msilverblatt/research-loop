@@ -79,6 +79,7 @@ export interface ResearchLoopOptions {
   prompts?: any[];     // protomcp PromptDef[]
 
   maxHistory?: number;
+  startCounter?: number;
 
   baseline?: unknown;
   getBaseline?: () => unknown;

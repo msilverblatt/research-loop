@@ -70,11 +70,7 @@ ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_discard"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_cancel"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,Read,Edit,Write"
 
-PROMPT="Run exactly one experiment, then stop.
-
-Goal: $GOAL
-
-Check iris://all-experiments to see what has already been tried. Do not repeat past experiments."
+PROMPT="$GOAL"
 
 echo "==================================================="
 echo " research-loop"

@@ -25,7 +25,10 @@ export function researchLoop(options: ResearchLoopOptions): void {
   const concludeSchema = mergeConcludeSchema(options.concludeSchema);
 
   // State manager
-  const state = new ExperimentStateManager({ maxHistory });
+  const state = new ExperimentStateManager({
+    maxHistory,
+    startCounter: options.startCounter,
+  });
 
   // Set static baseline if provided
   if (options.baseline !== undefined) {
