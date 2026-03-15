@@ -40,13 +40,16 @@ cat > "$MCP_CONFIG" <<EOF
 EOF
 
 CLAUDE_PID=""
+INTERRUPTED=false
 
 cleanup() {
+  INTERRUPTED=true
   [ -n "$CLAUDE_PID" ] && kill "$CLAUDE_PID" 2>/dev/null
   wait 2>/dev/null
   rm -f "$MCP_CONFIG"
 }
-trap cleanup EXIT INT TERM
+trap cleanup INT TERM
+trap 'rm -f "$MCP_CONFIG"' EXIT
 
 # Allowed tools
 ALLOWED_TOOLS="mcp__research-loop__experiment.propose"
@@ -84,7 +87,7 @@ echo "==================================================="
 echo ""
 
 # Main loop: launch claude, let it run, check experiment count, relaunch if needed
-while true; do
+while [ "$INTERRUPTED" = false ]; do
   DONE=$(experiments_done)
   if [ "$DONE" -ge "$FINISH_AT" ]; then
     break
@@ -100,6 +103,11 @@ while true; do
   # Wait for claude to exit
   wait "$CLAUDE_PID" 2>/dev/null || true
   CLAUDE_PID=""
+
+  # Check if interrupted
+  if [ "$INTERRUPTED" = true ]; then
+    break
+  fi
 
   # Check if target reached
   DONE=$(experiments_done)
