@@ -40,12 +40,21 @@ EOF
 cleanup() { rm -f "$MCP_CONFIG"; }
 trap cleanup EXIT
 
+# Allow all tools from the research-loop MCP server + file editing
+# Tool names use dots internally but MCP exposes them with various separators.
+# Use a permissive pattern to cover all naming conventions.
 ALLOWED_TOOLS="mcp__research-loop__experiment.propose"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.setup_and_run"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.conclude"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.promote"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.discard"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.cancel"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_propose"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_setup_and_run"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_conclude"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_promote"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_discard"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_cancel"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,Read,Edit,Write"
 
 echo "==================================================="
