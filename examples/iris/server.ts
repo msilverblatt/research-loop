@@ -11,7 +11,7 @@ import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resource } from 'protomcp';
+import { resource, run } from 'protomcp';
 import { researchLoop } from '../../src/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -120,3 +120,6 @@ resource({
   mimeType: 'text/x-python',
   handler: () => readFileSync(TRAIN_SCRIPT, 'utf-8'),
 });
+
+// Start the MCP server
+run();
