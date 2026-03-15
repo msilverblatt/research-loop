@@ -102,10 +102,11 @@ for i in $(seq 1 "$LOOPS"); do
   fi
 
   # Run claude in background so ctrl-c can interrupt
+  # stdout suppressed, stderr shown (contains server telemetry: tool calls)
   claude -p "$PROMPT" \
     --mcp-config "$MCP_CONFIG" \
     --allowedTools "$ALLOWED_TOOLS" \
-    > /dev/null 2>&1 &
+    > /dev/null &
   CLAUDE_PID=$!
   wait "$CLAUDE_PID" 2>/dev/null || true
   CLAUDE_PID=""

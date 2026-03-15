@@ -11,7 +11,8 @@ import { execSync } from 'node:child_process';
 import { readFileSync, appendFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resource, run } from 'protomcp';
+import { resource, run, telemetrySink } from 'protomcp';
+import type { ToolCallEvent } from 'protomcp';
 import { researchLoop } from '../../src/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -136,6 +137,17 @@ resource({
   description: 'Current contents of train.py — the file you edit to run experiments.',
   mimeType: 'text/x-python',
   handler: () => readFileSync(TRAIN_SCRIPT, 'utf-8'),
+});
+
+// Log all tool calls to stderr (visible to the runner script)
+telemetrySink((event: ToolCallEvent) => {
+  if (event.phase === 'start') {
+    const args = event.args ? JSON.stringify(event.args) : '';
+    const truncated = args.length > 200 ? args.slice(0, 200) + '...' : args;
+    console.error(`[tool] ${event.toolName} ${truncated}`);
+  } else if (event.phase === 'error') {
+    console.error(`[tool] ${event.toolName} ERROR: ${event.error?.message ?? 'unknown'}`);
+  }
 });
 
 // Start the MCP server
