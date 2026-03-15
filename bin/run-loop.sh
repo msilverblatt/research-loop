@@ -114,14 +114,16 @@ for i in $(seq 1 "$LOOPS"); do
     > /dev/null 2>&1 &
   CLAUDE_PID=$!
 
-  # Tail the log file in real-time, printing events as they happen
+  # Poll the log file for new lines, printing events as they happen
   TAIL_PID=""
   (
-    # Wait for log file to exist
-    while [ ! -f "$LOG_FILE" ] && kill -0 "$CLAUDE_PID" 2>/dev/null; do sleep 0.1; done
-    if [ -f "$LOG_FILE" ]; then
-      tail -n +$((BEFORE + 1)) -f "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do
-        python3 -c "
+    SEEN="$BEFORE"
+    while kill -0 "$CLAUDE_PID" 2>/dev/null; do
+      if [ -f "$LOG_FILE" ]; then
+        TOTAL=$(wc -l < "$LOG_FILE" | tr -d ' ')
+        if [ "$TOTAL" -gt "$SEEN" ]; then
+          tail -n +"$((SEEN + 1))" "$LOG_FILE" | head -n "$((TOTAL - SEEN))" | while IFS= read -r line; do
+            python3 -c "
 import sys, json
 try:
     d = json.loads(sys.argv[1])
@@ -129,7 +131,6 @@ try:
     if e == 'tool_call':
         tool = d.get('tool', '?')
         args = d.get('args', {})
-        # Show key args, not the full blob
         summary = ', '.join(f'{k}={repr(v)[:50]}' for k, v in args.items() if v) if args else ''
         print(f'  > {tool}({summary})', flush=True)
     elif e == 'tool_error':
@@ -145,8 +146,12 @@ try:
         print(f'  VERDICT: {v}', flush=True)
 except: pass
 " "$line" 2>/dev/null
-      done
-    fi
+          done
+          SEEN="$TOTAL"
+        fi
+      fi
+      sleep 0.3
+    done
   ) &
   TAIL_PID=$!
 
