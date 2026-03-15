@@ -41,12 +41,13 @@ EOF
 
 CLAUDE_PID=""
 POLL_PID=""
+PID_FILE=$(mktemp)
 
 cleanup() {
   [ -n "$POLL_PID" ] && kill "$POLL_PID" 2>/dev/null
   [ -n "$CLAUDE_PID" ] && kill "$CLAUDE_PID" 2>/dev/null
   wait 2>/dev/null
-  rm -f "$MCP_CONFIG"
+  rm -f "$MCP_CONFIG" "$PID_FILE"
 }
 trap cleanup EXIT INT TERM
 
@@ -79,10 +80,6 @@ echo " Goal:      $GOAL"
 echo "==================================================="
 echo ""
 
-# Start the log poller (exits when target reached)
-python3 "$SCRIPT_DIR/poll-log.py" "$LOG_FILE" "$START_COUNT" "$TARGET" &
-POLL_PID=$!
-
 # Launch claude — runs experiments until killed
 launch_claude() {
   claude -p "$GOAL" \
@@ -93,12 +90,19 @@ launch_claude() {
 }
 
 launch_claude
+echo "$CLAUDE_PID" > "$PID_FILE"
+
+# Start the log poller (exits when target reached, reads PID from file to kill claude)
+python3 "$SCRIPT_DIR/poll-log.py" "$LOG_FILE" "$START_COUNT" "$TARGET" "$PID_FILE" &
+POLL_PID=$!
 
 # Wait for either poller (target reached) or claude (died early)
 while true; do
   # Check if poller exited (target reached)
   if ! kill -0 "$POLL_PID" 2>/dev/null; then
+    # Kill claude and its entire process group
     kill "$CLAUDE_PID" 2>/dev/null
+    kill -- -"$CLAUDE_PID" 2>/dev/null
     wait "$CLAUDE_PID" 2>/dev/null || true
     break
   fi
@@ -117,6 +121,7 @@ while true; do
     fi
     echo "  [relaunching — $DONE/$TARGET done]"
     launch_claude
+    echo "$CLAUDE_PID" > "$PID_FILE"
   fi
 
   sleep 0.5

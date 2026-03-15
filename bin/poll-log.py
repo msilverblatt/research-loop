@@ -1,18 +1,37 @@
 #!/usr/bin/env python3
 """
 Polls experiments.jsonl and prints events as they appear.
-Exits when target experiment count is reached.
+Kills claude (via PID file) when target experiment count is reached.
 
-Usage: poll-log.py <log_file> <start_count> <target_count>
+Usage: poll-log.py <log_file> <start_count> <target_count> <pid_file>
 """
 import sys
 import json
 import time
 import os
+import signal
 
 log_file = sys.argv[1]
 start_count = int(sys.argv[2])
 target_total = start_count + int(sys.argv[3])
+pid_file = sys.argv[4] if len(sys.argv) > 4 else None
+
+
+def kill_claude():
+    if not pid_file or not os.path.exists(pid_file):
+        return
+    try:
+        pid = int(open(pid_file).read().strip())
+    except (ValueError, FileNotFoundError):
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.kill(pid, sig)
+        except ProcessLookupError:
+            break
+        except PermissionError:
+            break
+        time.sleep(0.2)
 
 seen = 0
 
@@ -63,6 +82,7 @@ while True:
     conclude_count = sum(1 for l in lines if '"conclude"' in l)
     if conclude_count >= target_total:
         print(f"  [target reached: {target_total - start_count} experiments]", flush=True)
+        kill_claude()
         sys.exit(0)
 
     time.sleep(0.3)
