@@ -8,7 +8,7 @@
  * Run: pmcp dev server.ts
  */
 import { execSync } from 'node:child_process';
-import { readFileSync, appendFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, appendFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resource, run, telemetrySink } from 'protomcp';
@@ -23,8 +23,35 @@ const LOG_FILE = resolve(__dirname, 'experiments.jsonl');
 let lastTrainContent: string | null = null;
 let baselineMetrics: Record<string, number> | null = null;
 
-// Initialize empty log file
-writeFileSync(LOG_FILE, '');
+// Restore state from previous sessions
+function loadHistory(): any[] {
+  if (!existsSync(LOG_FILE)) return [];
+  const lines = readFileSync(LOG_FILE, 'utf-8').trim().split('\n').filter(Boolean);
+  return lines.map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean);
+}
+
+function restoreBaseline(history: any[]): void {
+  // Find the last promoted experiment (last "conclude" with verdict "keep" followed by a promote tool call)
+  const conclusions = history.filter(e => e.event === 'conclude' && e.verdict === 'keep');
+  const last = conclusions[conclusions.length - 1];
+  if (last && last.accuracy != null) {
+    baselineMetrics = { accuracy: last.accuracy, f1: last.f1 };
+  }
+}
+
+const pastHistory = loadHistory();
+restoreBaseline(pastHistory);
+
+// Count past experiments for session marker
+const pastExperimentCount = pastHistory.filter(e => e.event === 'conclude').length;
+
+// Log a session start marker
+appendFileSync(LOG_FILE, JSON.stringify({
+  event: 'session_start',
+  past_experiments: pastExperimentCount,
+  restored_baseline: baselineMetrics,
+  timestamp: new Date().toISOString(),
+}) + '\n');
 
 // Register the experiment workflow
 researchLoop({
@@ -137,6 +164,18 @@ resource({
   description: 'Current contents of train.py — the file you edit to run experiments.',
   mimeType: 'text/x-python',
   handler: () => readFileSync(TRAIN_SCRIPT, 'utf-8'),
+});
+
+// Full experiment history across all sessions (from JSONL)
+resource({
+  uri: 'iris://all-experiments',
+  name: 'All Experiments',
+  description: 'Complete experiment history across all sessions — hypotheses, results, and verdicts.',
+  mimeType: 'application/json',
+  handler: () => {
+    const history = loadHistory().filter(e => e.event === 'conclude');
+    return JSON.stringify(history, null, 2);
+  },
 });
 
 // Log all tool calls to the JSONL log file (read by the runner script in real-time)

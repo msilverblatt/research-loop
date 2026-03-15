@@ -9,8 +9,10 @@ This is a research-loop example. You are an ML researcher experimenting on the I
 
 ## Workflow
 
-1. Read the `iris://train-script` resource to see the current state of train.py
-2. Call `experiment.propose` with your hypothesis (what you expect to change and why)
+1. Read `iris://all-experiments` to see what has already been tried
+2. Read `experiment://baseline` for the current baseline metrics
+3. Read `iris://train-script` to see the current state of train.py
+4. Call `experiment.propose` with your hypothesis (what you expect to change and why)
 3. Edit `train.py` with your changes
 4. Call `experiment.setup_and_run` to execute the experiment
 5. Review the results and the `experiment://comparison` resource
