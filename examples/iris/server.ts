@@ -107,7 +107,7 @@ researchLoop({
     },
 
     onPropose: (args: any) => {
-      process.stderr.write(`  HYPOTHESIS: ${args.hypothesis}\n`);
+      process.stderr.write(`[rl] HYPOTHESIS: ${args.hypothesis}\n`);
       appendFileSync(LOG_FILE, JSON.stringify({
         event: 'propose',
         hypothesis: args.hypothesis,
@@ -120,8 +120,8 @@ researchLoop({
       const f1 = experiment.runResult?.f1 ?? '?';
       const m = experiment.runResult?.model ?? '?';
       const v = experiment.verdict ?? 'cancelled';
-      process.stderr.write(`  RESULT:  accuracy=${a}  f1=${f1}  model=${m}\n`);
-      process.stderr.write(`  VERDICT: ${v}\n\n`);
+      process.stderr.write(`[rl] RESULT:  accuracy=${a}  f1=${f1}  model=${m}\n`);
+      process.stderr.write(`[rl] VERDICT: ${v}\n`);
       appendFileSync(LOG_FILE, JSON.stringify({
         event: 'conclude',
         id: experiment.id,
@@ -171,9 +171,9 @@ telemetrySink((event: ToolCallEvent) => {
       .filter(([, v]) => v)
       .map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 50)}`)
       .join(', ');
-    process.stderr.write(`  > ${event.toolName}(${parts})\n`);
+    process.stderr.write(`[rl] > ${event.toolName}(${parts})\n`);
   } else if (event.phase === 'error') {
-    process.stderr.write(`  > ${event.toolName} ERROR: ${event.error?.message ?? 'unknown'}\n`);
+    process.stderr.write(`[rl] > ${event.toolName} ERROR: ${event.error?.message ?? 'unknown'}\n`);
   }
 });
 

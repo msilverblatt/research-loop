@@ -90,12 +90,11 @@ while true; do
     break
   fi
 
-  # Launch claude — stderr shows live tool calls and results from the server
-  # stdout suppressed (claude's text output), stderr passed through (server telemetry)
+  # Launch claude — filter stderr to only show [rl] prefixed lines from our server
   claude -p "$GOAL" \
     --mcp-config "$MCP_CONFIG" \
     --allowedTools "$ALLOWED_TOOLS" \
-    > /dev/null &
+    2>&1 >/dev/null | grep --line-buffered '^\[rl\]' | sed 's/^\[rl\] //' &
   CLAUDE_PID=$!
 
   # Wait for claude to exit
