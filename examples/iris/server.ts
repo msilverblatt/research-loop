@@ -139,14 +139,24 @@ resource({
   handler: () => readFileSync(TRAIN_SCRIPT, 'utf-8'),
 });
 
-// Log all tool calls to stderr (visible to the runner script)
+// Log all tool calls to the JSONL log file (read by the runner script in real-time)
 telemetrySink((event: ToolCallEvent) => {
   if (event.phase === 'start') {
-    const args = event.args ? JSON.stringify(event.args) : '';
-    const truncated = args.length > 200 ? args.slice(0, 200) + '...' : args;
-    console.error(`[tool] ${event.toolName} ${truncated}`);
+    const entry = {
+      event: 'tool_call',
+      tool: event.toolName,
+      args: event.args ?? {},
+      timestamp: new Date().toISOString(),
+    };
+    appendFileSync(LOG_FILE, JSON.stringify(entry) + '\n');
   } else if (event.phase === 'error') {
-    console.error(`[tool] ${event.toolName} ERROR: ${event.error?.message ?? 'unknown'}`);
+    const entry = {
+      event: 'tool_error',
+      tool: event.toolName,
+      error: event.error?.message ?? 'unknown',
+      timestamp: new Date().toISOString(),
+    };
+    appendFileSync(LOG_FILE, JSON.stringify(entry) + '\n');
   }
 });
 

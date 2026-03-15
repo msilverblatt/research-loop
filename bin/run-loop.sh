@@ -39,8 +39,13 @@ cat > "$MCP_CONFIG" <<EOF
 EOF
 
 CLAUDE_PID=""
+TAIL_PID=""
 
 cleanup() {
+  if [ -n "$TAIL_PID" ] && kill -0 "$TAIL_PID" 2>/dev/null; then
+    kill "$TAIL_PID" 2>/dev/null
+    wait "$TAIL_PID" 2>/dev/null
+  fi
   if [ -n "$CLAUDE_PID" ] && kill -0 "$CLAUDE_PID" 2>/dev/null; then
     kill "$CLAUDE_PID" 2>/dev/null
     wait "$CLAUDE_PID" 2>/dev/null
@@ -102,39 +107,57 @@ for i in $(seq 1 "$LOOPS"); do
   fi
 
   # Run claude in background so ctrl-c can interrupt
-  # stdout suppressed, stderr shown (contains server telemetry: tool calls)
   claude -p "$PROMPT" \
     --mcp-config "$MCP_CONFIG" \
     --allowedTools "$ALLOWED_TOOLS" \
-    > /dev/null &
+    > /dev/null 2>&1 &
   CLAUDE_PID=$!
+
+  # Tail the log file in real-time, printing events as they happen
+  TAIL_PID=""
+  (
+    # Wait for log file to exist
+    while [ ! -f "$LOG_FILE" ] && kill -0 "$CLAUDE_PID" 2>/dev/null; do sleep 0.1; done
+    if [ -f "$LOG_FILE" ]; then
+      tail -n +$((BEFORE + 1)) -f "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do
+        python3 -c "
+import sys, json
+try:
+    d = json.loads(sys.argv[1])
+    e = d.get('event', '')
+    if e == 'tool_call':
+        tool = d.get('tool', '?')
+        args = d.get('args', {})
+        # Show key args, not the full blob
+        summary = ', '.join(f'{k}={repr(v)[:50]}' for k, v in args.items() if v) if args else ''
+        print(f'  > {tool}({summary})', flush=True)
+    elif e == 'tool_error':
+        print(f'  > {d.get(\"tool\", \"?\")} ERROR: {d.get(\"error\", \"?\")}', flush=True)
+    elif e == 'propose':
+        print(f'  HYPOTHESIS: {d.get(\"hypothesis\", \"?\")}', flush=True)
+    elif e == 'conclude':
+        v = d.get('verdict', '?')
+        a = d.get('accuracy', '?')
+        f = d.get('f1', '?')
+        m = d.get('model', '?')
+        print(f'  RESULT:  accuracy={a}  f1={f}  model={m}', flush=True)
+        print(f'  VERDICT: {v}', flush=True)
+except: pass
+" "$line" 2>/dev/null
+      done
+    fi
+  ) &
+  TAIL_PID=$!
+
+  # Wait for claude to finish
   wait "$CLAUDE_PID" 2>/dev/null || true
   CLAUDE_PID=""
 
-  # Read new log entries written by the server during this iteration
-  if [ -f "$LOG_FILE" ]; then
-    AFTER=$(wc -l < "$LOG_FILE" | tr -d ' ')
-    if [ "$AFTER" -gt "$BEFORE" ]; then
-      SKIP=$((BEFORE + 1))
-      tail -n +"$SKIP" "$LOG_FILE" | while IFS= read -r line; do
-        EVENT=$(echo "$line" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('event',''))" 2>/dev/null || echo "")
-        if [ "$EVENT" = "propose" ]; then
-          HYP=$(echo "$line" | python3 -c "import sys,json; print(json.load(sys.stdin).get('hypothesis',''))" 2>/dev/null || echo "?")
-          echo "  HYPOTHESIS: $HYP"
-        elif [ "$EVENT" = "conclude" ]; then
-          VERDICT=$(echo "$line" | python3 -c "import sys,json; print(json.load(sys.stdin).get('verdict',''))" 2>/dev/null || echo "?")
-          ACC=$(echo "$line" | python3 -c "import sys,json; print(json.load(sys.stdin).get('accuracy',''))" 2>/dev/null || echo "?")
-          F1=$(echo "$line" | python3 -c "import sys,json; print(json.load(sys.stdin).get('f1',''))" 2>/dev/null || echo "?")
-          MODEL=$(echo "$line" | python3 -c "import sys,json; print(json.load(sys.stdin).get('model',''))" 2>/dev/null || echo "?")
-          echo "  RESULT:     accuracy=$ACC  f1=$F1  model=$MODEL"
-          echo "  VERDICT:    $VERDICT"
-        fi
-      done
-    else
-      echo "  [no experiment data recorded]"
-    fi
-  else
-    echo "  [no log file found]"
+  # Give tail a moment to catch up, then kill it
+  sleep 0.5
+  if [ -n "$TAIL_PID" ] && kill -0 "$TAIL_PID" 2>/dev/null; then
+    kill "$TAIL_PID" 2>/dev/null
+    wait "$TAIL_PID" 2>/dev/null || true
   fi
 
   echo ""
