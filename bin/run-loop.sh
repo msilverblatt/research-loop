@@ -38,8 +38,17 @@ cat > "$MCP_CONFIG" <<EOF
 }
 EOF
 
-cleanup() { rm -f "$MCP_CONFIG"; }
-trap cleanup EXIT
+CLAUDE_PID=""
+
+cleanup() {
+  if [ -n "$CLAUDE_PID" ] && kill -0 "$CLAUDE_PID" 2>/dev/null; then
+    kill "$CLAUDE_PID" 2>/dev/null
+    wait "$CLAUDE_PID" 2>/dev/null
+  fi
+  rm -f "$MCP_CONFIG"
+}
+
+trap cleanup EXIT INT TERM
 
 # Allow all tools from the research-loop MCP server + file editing
 ALLOWED_TOOLS="mcp__research-loop__experiment.propose"
@@ -92,11 +101,14 @@ for i in $(seq 1 "$LOOPS"); do
     BEFORE=$(wc -l < "$LOG_FILE" | tr -d ' ')
   fi
 
-  # Run claude — all experiment data captured by server in experiments.jsonl
+  # Run claude in background so ctrl-c can interrupt
   claude -p "$PROMPT" \
     --mcp-config "$MCP_CONFIG" \
     --allowedTools "$ALLOWED_TOOLS" \
-    > /dev/null 2>&1 || true
+    > /dev/null 2>&1 &
+  CLAUDE_PID=$!
+  wait "$CLAUDE_PID" 2>/dev/null || true
+  CLAUDE_PID=""
 
   # Read new log entries written by the server during this iteration
   if [ -f "$LOG_FILE" ]; then
