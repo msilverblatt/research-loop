@@ -3,13 +3,10 @@ set -euo pipefail
 
 # research-loop runner
 # Usage: ./run-loop.sh <directory> [num_loops] [goal]
-#
-# Starts the MCP server, then runs Claude in a loop — each iteration
-# proposes a hypothesis, runs an experiment, and concludes.
 
 DIR="${1:?Usage: run-loop.sh <directory> [num_loops] [goal]}"
 LOOPS="${2:-10}"
-GOAL="${3:-Improve the model's accuracy and f1 score.}"
+GOAL="${3:-Improve the model accuracy and f1 score}"
 
 DIR="$(cd "$DIR" && pwd)"
 SERVER="$DIR/server.ts"
@@ -26,9 +23,9 @@ if [ ! -d "$SCRIPT_DIR/dist" ]; then
   (cd "$SCRIPT_DIR" && npx tsc)
 fi
 
-# MCP config for this session — tells claude to connect to our server
+# MCP config for this session
 MCP_CONFIG=$(mktemp)
-cat > "$MCP_CONFIG" <<MCPEOF
+cat > "$MCP_CONFIG" <<EOF
 {
   "mcpServers": {
     "research-loop": {
@@ -38,24 +35,38 @@ cat > "$MCP_CONFIG" <<MCPEOF
     }
   }
 }
-MCPEOF
+EOF
 
-trap 'rm -f "$MCP_CONFIG"' EXIT
+cleanup() { rm -f "$MCP_CONFIG"; }
+trap cleanup EXIT
 
-echo "═══════════════════════════════════════════════════"
+ALLOWED_TOOLS="mcp__research-loop__experiment.propose"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.setup_and_run"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.conclude"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.promote"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.discard"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.cancel"
+ALLOWED_TOOLS="$ALLOWED_TOOLS,Read,Edit,Write"
+
+echo "==================================================="
 echo " research-loop"
 echo " Directory: $DIR"
 echo " Loops:     $LOOPS"
 echo " Goal:      $GOAL"
-echo "═══════════════════════════════════════════════════"
+echo "==================================================="
 echo ""
 
-for i in $(seq 1 "$LOOPS"); do
-  echo "───────────────────────────────────────────────────"
-  echo " Experiment $i / $LOOPS"
-  echo "───────────────────────────────────────────────────"
+# Write prompt template to a temp file to avoid quoting hell
+PROMPT_FILE=$(mktemp)
+trap 'rm -f "$MCP_CONFIG" "$PROMPT_FILE"' EXIT
 
-  PROMPT="You are running experiment $i of $LOOPS.
+for i in $(seq 1 "$LOOPS"); do
+  echo "---------------------------------------------------"
+  echo " Experiment $i / $LOOPS"
+  echo "---------------------------------------------------"
+
+  cat > "$PROMPT_FILE" <<PEOF
+You are running experiment $i of $LOOPS.
 
 Your goal: $GOAL
 
@@ -67,7 +78,7 @@ RULES:
 - State a CLEAR hypothesis about what you expect to change and why
 - Make ONE focused change to train.py per experiment
 - After seeing results, write a meaningful conclusion
-- If this is experiment 1, run the baseline first (propose 'establish baseline', run without changes, conclude, promote)
+- If this is experiment 1, run the baseline first without making changes, then promote it
 
 IMPORTANT:
 - Only change ONE thing at a time
@@ -76,12 +87,15 @@ IMPORTANT:
 - After concluding, choose promote (if improved) or discard (if not)
 
 When done, output a single summary line in this exact format:
-RESULT: [experiment_id] | [verdict] | [accuracy] | [f1] | [hypothesis_summary]"
+RESULT: [experiment_id] | [verdict] | [accuracy] | [f1] | [hypothesis_summary]
+PEOF
+
+  PROMPT=$(cat "$PROMPT_FILE")
 
   # Run claude non-interactively with the MCP server
   RESULT=$(claude -p "$PROMPT" \
     --mcp-config "$MCP_CONFIG" \
-    --allowedTools "mcp__research-loop__experiment.propose,mcp__research-loop__experiment.setup_and_run,mcp__research-loop__experiment.conclude,mcp__research-loop__experiment.promote,mcp__research-loop__experiment.discard,mcp__research-loop__experiment.cancel,Read,Edit,Write" \
+    --allowedTools "$ALLOWED_TOOLS" \
     2>/dev/null) || true
 
   # Extract and print the RESULT line
@@ -89,13 +103,12 @@ RESULT: [experiment_id] | [verdict] | [accuracy] | [f1] | [hypothesis_summary]"
   if [ -n "$SUMMARY" ]; then
     echo "$SUMMARY"
   else
-    # No structured output — print last few lines
     echo "$RESULT" | tail -5
   fi
 
   echo ""
 done
 
-echo "═══════════════════════════════════════════════════"
+echo "==================================================="
 echo " Done. $LOOPS experiments completed."
-echo "═══════════════════════════════════════════════════"
+echo "==================================================="
