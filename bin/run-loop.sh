@@ -40,14 +40,11 @@ cat > "$MCP_CONFIG" <<EOF
 EOF
 
 CLAUDE_PID=""
-POLL_PID=""
-PID_FILE=$(mktemp)
 
 cleanup() {
-  [ -n "$POLL_PID" ] && kill "$POLL_PID" 2>/dev/null
   [ -n "$CLAUDE_PID" ] && kill "$CLAUDE_PID" 2>/dev/null
   wait 2>/dev/null
-  rm -f "$MCP_CONFIG" "$PID_FILE"
+  rm -f "$MCP_CONFIG"
 }
 trap cleanup EXIT INT TERM
 
@@ -67,10 +64,16 @@ ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_cancel"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,Read,Edit,Write"
 
 # Count experiments already in log
-START_COUNT=0
-if [ -f "$LOG_FILE" ]; then
-  START_COUNT=$(grep -c '"conclude"' "$LOG_FILE" 2>/dev/null || echo 0)
-fi
+experiments_done() {
+  if [ -f "$LOG_FILE" ]; then
+    grep -c '"conclude"' "$LOG_FILE" 2>/dev/null || echo 0
+  else
+    echo 0
+  fi
+}
+
+START_COUNT=$(experiments_done)
+FINISH_AT=$((START_COUNT + TARGET))
 
 echo "==================================================="
 echo " research-loop"
@@ -80,55 +83,34 @@ echo " Goal:      $GOAL"
 echo "==================================================="
 echo ""
 
-# Launch claude — runs experiments until killed
-launch_claude() {
-  claude -p "$GOAL" \
-    --mcp-config "$MCP_CONFIG" \
-    --allowedTools "$ALLOWED_TOOLS" \
-    > /dev/null 2>&1 &
-  CLAUDE_PID=$!
-}
-
-launch_claude
-echo "$CLAUDE_PID" > "$PID_FILE"
-
-# Start the log poller (exits when target reached, reads PID from file to kill claude)
-python3 "$SCRIPT_DIR/poll-log.py" "$LOG_FILE" "$START_COUNT" "$TARGET" "$PID_FILE" &
-POLL_PID=$!
-
-# Wait for either poller (target reached) or claude (died early)
+# Main loop: launch claude, let it run, check experiment count, relaunch if needed
 while true; do
-  # Check if poller exited (target reached)
-  if ! kill -0 "$POLL_PID" 2>/dev/null; then
-    # Kill claude and its entire process group
-    kill "$CLAUDE_PID" 2>/dev/null
-    kill -- -"$CLAUDE_PID" 2>/dev/null
-    wait "$CLAUDE_PID" 2>/dev/null || true
+  DONE=$(experiments_done)
+  if [ "$DONE" -ge "$FINISH_AT" ]; then
     break
   fi
 
-  # Check if claude died
-  if ! kill -0 "$CLAUDE_PID" 2>/dev/null; then
-    wait "$CLAUDE_PID" 2>/dev/null || true
-    # Check if poller already done
-    if ! kill -0 "$POLL_PID" 2>/dev/null; then
-      break
-    fi
-    # Not done — relaunch
-    DONE=0
-    if [ -f "$LOG_FILE" ]; then
-      DONE=$(($(grep -c '"conclude"' "$LOG_FILE" 2>/dev/null || echo 0) - START_COUNT))
-    fi
-    echo "  [relaunching — $DONE/$TARGET done]"
-    launch_claude
-    echo "$CLAUDE_PID" > "$PID_FILE"
+  # Launch claude — stderr shows live tool calls and results from the server
+  # stdout suppressed (claude's text output), stderr passed through (server telemetry)
+  claude -p "$GOAL" \
+    --mcp-config "$MCP_CONFIG" \
+    --allowedTools "$ALLOWED_TOOLS" \
+    > /dev/null &
+  CLAUDE_PID=$!
+
+  # Wait for claude to exit
+  wait "$CLAUDE_PID" 2>/dev/null || true
+  CLAUDE_PID=""
+
+  # Check if target reached
+  DONE=$(experiments_done)
+  if [ "$DONE" -ge "$FINISH_AT" ]; then
+    break
   fi
 
-  sleep 0.5
+  COMPLETED=$((DONE - START_COUNT))
+  echo "  [relaunching — $COMPLETED/$TARGET done]"
 done
-
-CLAUDE_PID=""
-POLL_PID=""
 
 # Print summary
 echo ""
