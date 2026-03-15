@@ -71,23 +71,24 @@ ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_cancel"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,Read,Edit,Write"
 
 # Prompt — no output format instructions. The server logs everything.
-PROMPT="You are running autonomous experiments.
+PROMPT="Run exactly ONE experiment, then stop.
 
 Your goal: $GOAL
 
-Use the experiment workflow:
-1. Read iris://train-script to see the current training script
-2. Read experiment://history and experiment://baseline for context
+Steps:
+1. Read experiment://history and experiment://baseline for context
+2. Read iris://train-script to see the current training script
 3. Call experiment.propose with a hypothesis
 4. Edit train.py with ONE focused change
 5. Call experiment.setup_and_run
 6. Review results, call experiment.conclude with verdict
 7. Call experiment.promote (if improved) or experiment.discard (if not)
+8. STOP. Do not start another experiment.
 
 Rules:
 - One change at a time
 - Do not repeat what has been tried (check history)
-- If this is the first experiment, establish a baseline without changes"
+- If there is no experiment history yet, establish a baseline without changes"
 
 echo "==================================================="
 echo " research-loop"
