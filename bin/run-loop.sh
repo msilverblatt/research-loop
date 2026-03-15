@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -uo pipefail
 
 # research-loop runner
 # Usage: ./run-loop.sh <directory> [num_loops] [goal]
@@ -93,17 +93,27 @@ PEOF
   PROMPT=$(cat "$PROMPT_FILE")
 
   # Run claude non-interactively with the MCP server
-  RESULT=$(claude -p "$PROMPT" \
+  echo "  [starting claude...]"
+  RESULT=""
+  if RESULT=$(claude -p "$PROMPT" \
     --mcp-config "$MCP_CONFIG" \
     --allowedTools "$ALLOWED_TOOLS" \
-    2>/dev/null) || true
-
-  # Extract and print the RESULT line
-  SUMMARY=$(echo "$RESULT" | grep "^RESULT:" | tail -1)
-  if [ -n "$SUMMARY" ]; then
-    echo "$SUMMARY"
+    2>&1); then
+    echo "  [claude finished]"
   else
-    echo "$RESULT" | tail -5
+    echo "  [claude exited with code $?]"
+  fi
+
+  if [ -z "$RESULT" ]; then
+    echo "  [no output from claude]"
+  else
+    # Extract and print the RESULT line
+    SUMMARY=$(echo "$RESULT" | grep "^RESULT:" | tail -1 || true)
+    if [ -n "$SUMMARY" ]; then
+      echo "$SUMMARY"
+    else
+      echo "$RESULT" | tail -10
+    fi
   fi
 
   echo ""
