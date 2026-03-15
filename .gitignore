@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.jsonl
+autoresearch/
+harness-ml/
+protomcp/

@@ -9,7 +9,6 @@ Output format (last line of stdout):
   {"accuracy": 0.96, "f1": 0.95, "model": "RandomForest", "params": {...}}
 """
 import json
-import sys
 from sklearn.datasets import load_iris
 from sklearn.model_selection import cross_val_score
 from sklearn.ensemble import RandomForestClassifier
