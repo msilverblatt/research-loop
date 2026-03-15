@@ -2,10 +2,10 @@
 set -uo pipefail
 
 # research-loop runner
-# Usage: ./run-loop.sh <directory> [num_loops] [goal]
+# Usage: ./run-loop.sh <directory> [num_experiments] [goal]
 
-DIR="${1:?Usage: run-loop.sh <directory> [num_loops] [goal]}"
-LOOPS="${2:-10}"
+DIR="${1:?Usage: run-loop.sh <directory> [num_experiments] [goal]}"
+TARGET="${2:-10}"
 GOAL="${3:-Improve the model accuracy and f1 score}"
 
 DIR="$(cd "$DIR" && pwd)"
@@ -24,7 +24,7 @@ if [ ! -d "$SCRIPT_DIR/dist" ]; then
   (cd "$SCRIPT_DIR" && npx tsc)
 fi
 
-# MCP config for this session
+# MCP config
 MCP_CONFIG=$(mktemp)
 cat > "$MCP_CONFIG" <<EOF
 {
@@ -38,24 +38,18 @@ cat > "$MCP_CONFIG" <<EOF
 }
 EOF
 
+SEEN_FILE=$(mktemp)
 CLAUDE_PID=""
-TAIL_PID=""
+POLL_PID=""
 
 cleanup() {
-  if [ -n "$TAIL_PID" ] && kill -0 "$TAIL_PID" 2>/dev/null; then
-    kill "$TAIL_PID" 2>/dev/null
-    wait "$TAIL_PID" 2>/dev/null
-  fi
-  if [ -n "$CLAUDE_PID" ] && kill -0 "$CLAUDE_PID" 2>/dev/null; then
-    kill "$CLAUDE_PID" 2>/dev/null
-    wait "$CLAUDE_PID" 2>/dev/null
-  fi
-  rm -f "$MCP_CONFIG"
+  [ -n "$POLL_PID" ] && kill "$POLL_PID" 2>/dev/null; wait "$POLL_PID" 2>/dev/null
+  [ -n "$CLAUDE_PID" ] && kill "$CLAUDE_PID" 2>/dev/null; wait "$CLAUDE_PID" 2>/dev/null
+  rm -f "$MCP_CONFIG" "$SEEN_FILE"
 }
-
 trap cleanup EXIT INT TERM
 
-# Allow all tools from the research-loop MCP server + file editing
+# Allowed tools (needed for claude permissions)
 ALLOWED_TOOLS="mcp__research-loop__experiment.propose"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.setup_and_run"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment.conclude"
@@ -70,97 +64,126 @@ ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_discard"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,mcp__research-loop__experiment_cancel"
 ALLOWED_TOOLS="$ALLOWED_TOOLS,Read,Edit,Write"
 
-PROMPT="$GOAL"
+# Count experiments already in log
+START_COUNT=0
+if [ -f "$LOG_FILE" ]; then
+  START_COUNT=$(grep -c '"conclude"' "$LOG_FILE" 2>/dev/null || echo 0)
+fi
+FINISH_AT=$((START_COUNT + TARGET))
 
 echo "==================================================="
 echo " research-loop"
 echo " Directory: $DIR"
-echo " Loops:     $LOOPS"
+echo " Target:    $TARGET experiments"
 echo " Goal:      $GOAL"
 echo "==================================================="
 echo ""
 
-for i in $(seq 1 "$LOOPS"); do
-  echo "--- Experiment $i / $LOOPS ---"
+# Track seen lines for the poller
+echo "0" > "$SEEN_FILE"
+if [ -f "$LOG_FILE" ]; then
+  wc -l < "$LOG_FILE" | tr -d ' ' > "$SEEN_FILE"
+fi
 
-  # Count log lines before this iteration
-  BEFORE=0
+# Poller: watches JSONL, prints events, kills claude when target reached
+poll_log() {
+  while true; do
+    if [ -f "$LOG_FILE" ]; then
+      SEEN=$(cat "$SEEN_FILE")
+      TOTAL=$(wc -l < "$LOG_FILE" | tr -d ' ')
+      if [ "$TOTAL" -gt "$SEEN" ]; then
+        NEW=$((TOTAL - SEEN))
+        tail -n +"$((SEEN + 1))" "$LOG_FILE" | head -n "$NEW" | python3 -c "
+import sys, json
+for line in sys.stdin:
+    try:
+        d = json.loads(line)
+        e = d.get('event', '')
+        if e == 'tool_call':
+            tool = d.get('tool', '?')
+            args = d.get('args', {})
+            summary = ', '.join(f'{k}={repr(v)[:50]}' for k, v in args.items() if v) if args else ''
+            print(f'  > {tool}({summary})', flush=True)
+        elif e == 'tool_error':
+            print(f'  > {d.get(\"tool\", \"?\")} ERROR: {d.get(\"error\", \"?\")}', flush=True)
+        elif e == 'propose':
+            print(f'  HYPOTHESIS: {d.get(\"hypothesis\", \"?\")}', flush=True)
+        elif e == 'conclude':
+            v = d.get('verdict', '?')
+            a = d.get('accuracy', '?')
+            f = d.get('f1', '?')
+            m = d.get('model', '?')
+            print(f'  RESULT:  accuracy={a}  f1={f}  model={m}', flush=True)
+            print(f'  VERDICT: {v}', flush=True)
+            print('', flush=True)
+    except: pass
+" 2>/dev/null
+        echo "$TOTAL" > "$SEEN_FILE"
+      fi
+
+      # Check if we hit the target
+      DONE=$(grep -c '"conclude"' "$LOG_FILE" 2>/dev/null || echo 0)
+      if [ "$DONE" -ge "$FINISH_AT" ]; then
+        echo "  [target reached: $TARGET experiments]"
+        # Kill claude
+        [ -n "$CLAUDE_PID" ] && kill "$CLAUDE_PID" 2>/dev/null
+        break
+      fi
+    fi
+    sleep 0.3
+  done
+}
+
+# Launch poller in background
+poll_log &
+POLL_PID=$!
+
+# Launch claude — it runs experiments until killed
+claude -p "$GOAL" \
+  --mcp-config "$MCP_CONFIG" \
+  --allowedTools "$ALLOWED_TOOLS" \
+  > /dev/null 2>&1 &
+CLAUDE_PID=$!
+
+# Wait for claude to exit (either killed by poller or finished on its own)
+wait "$CLAUDE_PID" 2>/dev/null || true
+CLAUDE_PID=""
+
+# If claude died before target, relaunch
+while true; do
   if [ -f "$LOG_FILE" ]; then
-    BEFORE=$(wc -l < "$LOG_FILE" | tr -d ' ')
+    DONE=$(grep -c '"conclude"' "$LOG_FILE" 2>/dev/null || echo 0)
+    if [ "$DONE" -ge "$FINISH_AT" ]; then
+      break
+    fi
   fi
 
-  # Run claude in background so ctrl-c can interrupt
-  claude -p "$PROMPT" \
+  echo "  [relaunching — $((DONE - START_COUNT))/$TARGET experiments done]"
+
+  claude -p "$GOAL" \
     --mcp-config "$MCP_CONFIG" \
     --allowedTools "$ALLOWED_TOOLS" \
     > /dev/null 2>&1 &
   CLAUDE_PID=$!
-
-  # Poll the log file for new lines, printing events as they happen
-  TAIL_PID=""
-  (
-    SEEN="$BEFORE"
-    while kill -0 "$CLAUDE_PID" 2>/dev/null; do
-      if [ -f "$LOG_FILE" ]; then
-        TOTAL=$(wc -l < "$LOG_FILE" | tr -d ' ')
-        if [ "$TOTAL" -gt "$SEEN" ]; then
-          tail -n +"$((SEEN + 1))" "$LOG_FILE" | head -n "$((TOTAL - SEEN))" | while IFS= read -r line; do
-            python3 -c "
-import sys, json
-try:
-    d = json.loads(sys.argv[1])
-    e = d.get('event', '')
-    if e == 'tool_call':
-        tool = d.get('tool', '?')
-        args = d.get('args', {})
-        summary = ', '.join(f'{k}={repr(v)[:50]}' for k, v in args.items() if v) if args else ''
-        print(f'  > {tool}({summary})', flush=True)
-    elif e == 'tool_error':
-        print(f'  > {d.get(\"tool\", \"?\")} ERROR: {d.get(\"error\", \"?\")}', flush=True)
-    elif e == 'propose':
-        print(f'  HYPOTHESIS: {d.get(\"hypothesis\", \"?\")}', flush=True)
-    elif e == 'conclude':
-        v = d.get('verdict', '?')
-        a = d.get('accuracy', '?')
-        f = d.get('f1', '?')
-        m = d.get('model', '?')
-        print(f'  RESULT:  accuracy={a}  f1={f}  model={m}', flush=True)
-        print(f'  VERDICT: {v}', flush=True)
-except: pass
-" "$line" 2>/dev/null
-          done
-          SEEN="$TOTAL"
-        fi
-      fi
-      sleep 0.3
-    done
-  ) &
-  TAIL_PID=$!
-
-  # Wait for claude to finish
   wait "$CLAUDE_PID" 2>/dev/null || true
   CLAUDE_PID=""
-
-  # Give tail a moment to catch up, then kill it
-  sleep 0.5
-  if [ -n "$TAIL_PID" ] && kill -0 "$TAIL_PID" 2>/dev/null; then
-    kill "$TAIL_PID" 2>/dev/null
-    wait "$TAIL_PID" 2>/dev/null || true
-  fi
-
-  echo ""
 done
 
+# Kill poller if still running
+[ -n "$POLL_PID" ] && kill "$POLL_PID" 2>/dev/null; wait "$POLL_PID" 2>/dev/null || true
+POLL_PID=""
+
+# Print summary
+echo ""
 echo "==================================================="
-echo " Done. $LOOPS experiments completed."
+echo " Done. $TARGET experiments completed."
 echo ""
 if [ -f "$LOG_FILE" ]; then
   echo " Full log: $LOG_FILE"
   echo ""
-  # Print summary table
   echo " ID         | Verdict      | Accuracy | F1     | Hypothesis"
   echo " -----------|--------------|----------|--------|----------------------------------"
-  grep '"conclude"' "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do
+  grep '"conclude"' "$LOG_FILE" 2>/dev/null | tail -n "$TARGET" | while IFS= read -r line; do
     python3 -c "
 import sys, json
 d = json.loads(sys.argv[1])
