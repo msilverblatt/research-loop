@@ -1,6 +1,6 @@
 # research-loop
 
-A [protomcp](https://github.com/msilverblatt/protomcp) plugin that gives AI agents disciplined experimentation. Define a few hooks — the plugin enforces the scientific method.
+Inspired by Karpathy's [autoresearch](https://github.com/karpathy/autoresearch) — which showed that an AI agent can run experiments autonomously overnight with nothing but a markdown file and a training script. research-loop tries to add guardrails to that loop in as lightweight a way as possible, using [protomcp](https://github.com/msilverblatt/protomcp) workflow primitives to enforce experiment discipline through tool visibility rather than prompt instructions.
 
 ```
 protomcp          → workflow/tool/resource/prompt primitives
