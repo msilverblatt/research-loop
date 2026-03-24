@@ -39,7 +39,7 @@ const DEFAULT_PROMPTS: PromptDef[] = [
         'Write a conclusion that captures what you learned, not just what happened.',
         '',
         'Include:',
-        '1. A verdict: keep (improvement), discard (no improvement), or inconclusive (need more data)',
+        '1. A verdict: improved (measurably better), degraded (made things worse), inconclusive (ambiguous results), or mixed (some dimensions improved, others degraded)',
         '2. What the numbers showed (reference the comparison resource if available)',
         '3. What you learned that was not obvious before the experiment',
         '4. What you would try next based on this result',

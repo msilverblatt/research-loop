@@ -17,7 +17,7 @@ describe('checkPreviousConcluded', () => {
   it('passes when previous experiment was finalized', () => {
     state.create('first');
     state.transition('running');
-    state.conclude('keep', 'done');
+    state.conclude('improved', 'done');
     state.finalize();
     expect(() => checkPreviousConcluded(state)).not.toThrow();
   });

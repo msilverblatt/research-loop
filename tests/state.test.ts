@@ -22,7 +22,7 @@ describe('ExperimentStateManager', () => {
       state.create('first');
       const id1 = state.current()!.id;
       state.transition('running');
-      state.conclude('keep', 'done');
+      state.conclude('improved', 'done');
       state.finalize();
       state.create('second');
       const id2 = state.current()!.id;
@@ -49,9 +49,9 @@ describe('ExperimentStateManager', () => {
     it('marks experiment as completed with verdict', () => {
       state.create('h');
       state.transition('running');
-      state.conclude('keep', 'it worked');
+      state.conclude('improved', 'it worked');
       expect(state.current()!.status).toBe('completed');
-      expect(state.current()!.verdict).toBe('keep');
+      expect(state.current()!.verdict).toBe('improved');
     });
   });
 
@@ -67,11 +67,11 @@ describe('ExperimentStateManager', () => {
     it('moves completed experiment to history', () => {
       state.create('h');
       state.transition('running');
-      state.conclude('keep', 'done');
+      state.conclude('improved', 'done');
       state.finalize();
       expect(state.current()).toBeNull();
       expect(state.history()).toHaveLength(1);
-      expect(state.history()[0].verdict).toBe('keep');
+      expect(state.history()[0].verdict).toBe('improved');
     });
 
     it('respects maxHistory', () => {
@@ -96,7 +96,7 @@ describe('ExperimentStateManager', () => {
     it('stores lastFinalized', () => {
       state.create('h');
       state.transition('running');
-      state.conclude('keep', 'done');
+      state.conclude('improved', 'done');
       const summary = state.finalize();
       expect(state.lastFinalized()).toBe(summary);
     });
@@ -120,12 +120,32 @@ describe('ExperimentStateManager', () => {
 
       state.create('h');
       state.transition('running');
-      state.conclude('keep', 'done');
+      state.conclude('improved', 'done');
       state.finalize();
       expect(state.history()).toHaveLength(1);
 
       state.setBaseline({ score: 0.9 });
       expect(state.history()).toHaveLength(0);
+    });
+  });
+
+  describe('parent', () => {
+    it('stores parent in created experiment', () => {
+      state.create('h', undefined, 'exp-0');
+      expect(state.current()!.parent).toBe('exp-0');
+    });
+
+    it('parent is undefined when not provided', () => {
+      state.create('h');
+      expect(state.current()!.parent).toBeUndefined();
+    });
+
+    it('parent round-trips through create → finalize → summary', () => {
+      state.create('h', undefined, 'exp-42');
+      state.transition('running');
+      state.conclude('improved', 'done');
+      const summary = state.finalize()!;
+      expect(summary.parent).toBe('exp-42');
     });
   });
 

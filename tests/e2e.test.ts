@@ -47,7 +47,7 @@ describe('end-to-end: minimal setup (Karpathy-style)', () => {
     });
   });
 
-  it('full cycle: propose → run → conclude → promote', async () => {
+  it('full cycle: propose → run → conclude (terminal)', async () => {
     // Step 1: Propose
     const proposeResult = await callTool('train.propose', {
       hypothesis: 'Increasing LR will reduce val_bpb',
@@ -60,53 +60,46 @@ describe('end-to-end: minimal setup (Karpathy-style)', () => {
     expect(runCount).toBe(1);
     expect(runResult.result).toContain('0.993');
 
-    // Step 3: Conclude
+    // Step 3: Conclude (terminal — workflow ends here)
     const concludeResult = await callTool('train.conclude', {
       conclusion: 'LR increase improved val_bpb by 0.005',
-      verdict: 'keep',
+      verdict: 'improved',
     });
-    expect(concludeResult.result).toContain('keep');
-
-    // Step 4: Promote
-    const promoteResult = await callTool('train.promote');
-    expect(promoteResult.result).toContain('promoted');
+    expect(concludeResult.result).toContain('improved');
+    expect(concludeResult.result).toContain('concluded');
   });
 
-  it('full cycle: propose → run → conclude → discard', async () => {
+  it('full cycle with degraded verdict', async () => {
     await callTool('train.propose', { hypothesis: 'Switching to GeLU will help' });
     await callTool('train.setup_and_run');
-    await callTool('train.conclude', {
+    const concludeResult = await callTool('train.conclude', {
       conclusion: 'GeLU made things worse',
-      verdict: 'discard',
+      verdict: 'degraded',
     });
-
-    const discardResult = await callTool('train.discard');
-    expect(discardResult.result).toContain('discarded');
+    expect(concludeResult.result).toContain('degraded');
   });
 
   it('can run multiple experiments in sequence', async () => {
     // Experiment 1
     await callTool('train.propose', { hypothesis: 'h1' });
     await callTool('train.setup_and_run');
-    await callTool('train.conclude', { conclusion: 'c1', verdict: 'keep' });
-    await callTool('train.promote');
+    await callTool('train.conclude', { conclusion: 'c1', verdict: 'improved' });
 
     // Experiment 2
     await callTool('train.propose', { hypothesis: 'h2' });
     await callTool('train.setup_and_run');
-    await callTool('train.conclude', { conclusion: 'c2', verdict: 'discard' });
-    await callTool('train.discard');
+    await callTool('train.conclude', { conclusion: 'c2', verdict: 'degraded' });
 
     expect(runCount).toBe(2);
   });
 });
 
 describe('end-to-end: full setup (harness-ml style)', () => {
-  let promoted: boolean;
+  let concluded: any[];
   let logged: any[];
 
   beforeEach(() => {
-    promoted = false;
+    concluded = [];
     logged = [];
 
     researchLoop({
@@ -137,7 +130,7 @@ describe('end-to-end: full setup (harness-ml style)', () => {
           experiment,
           delta: -0.02,
         }),
-        onPromote: () => { promoted = true; },
+        onConclude: (experiment) => { concluded.push(experiment); },
         onLog: (experiment) => { logged.push(experiment); },
         getBaseline: () => ({ metrics: { brier: 0.20, auc: 0.80 } }),
       },
@@ -159,18 +152,16 @@ describe('end-to-end: full setup (harness-ml style)', () => {
     });
     expect(runResult.result).toContain('0.18');
 
-    // Conclude with domain-extended schema
+    // Conclude with domain-extended schema (terminal)
     await callTool('ml.conclude', {
       conclusion: 'Momentum features reduced brier by 0.02',
-      verdict: 'keep',
+      verdict: 'improved',
       next_steps: ['try longer windows'],
     });
     expect(logged).toHaveLength(1);
-    expect(logged[0].verdict).toBe('keep');
-
-    // Promote
-    await callTool('ml.promote');
-    expect(promoted).toBe(true);
+    expect(logged[0].verdict).toBe('improved');
+    expect(concluded).toHaveLength(1);
+    expect(concluded[0].verdict).toBe('improved');
   });
 
   it('registers all expected resources', () => {
@@ -220,5 +211,78 @@ describe('discipline gates', () => {
     const result = await callTool('seq.propose', { hypothesis: 'second' });
     // Either the gate fires or protomcp rejects it
     expect(result.isError || result.result.includes('experiment')).toBe(true);
+  });
+});
+
+describe('parent selection', () => {
+  it('passes parent to getBaseline', async () => {
+    let receivedParentId: string | undefined;
+
+    researchLoop({
+      name: 'parent_test',
+      hooks: {
+        onRun: () => 'result',
+        getBaseline: (parentId) => {
+          receivedParentId = parentId;
+          return { score: 0.8 };
+        },
+      },
+    });
+
+    await callTool('parent_test.propose', {
+      hypothesis: 'test with parent',
+      parent: 'exp-42',
+    });
+
+    expect(receivedParentId).toBe('exp-42');
+  });
+
+  it('parent field flows through to conclude', async () => {
+    let concludedSummary: any;
+
+    researchLoop({
+      name: 'parent_flow',
+      hooks: {
+        onRun: () => 'result',
+        onConclude: (summary) => { concludedSummary = summary; },
+      },
+    });
+
+    await callTool('parent_flow.propose', {
+      hypothesis: 'test parent flow',
+      parent: 'exp-7',
+    });
+    await callTool('parent_flow.setup_and_run');
+    await callTool('parent_flow.conclude', {
+      conclusion: 'done',
+      verdict: 'improved',
+    });
+
+    expect(concludedSummary.parent).toBe('exp-7');
+  });
+});
+
+describe('onConclude hook', () => {
+  it('fires onConclude at conclude step', async () => {
+    let concludedExperiment: any;
+
+    researchLoop({
+      name: 'conclude_hook',
+      hooks: {
+        onRun: () => 'result',
+        onConclude: (experiment) => { concludedExperiment = experiment; },
+      },
+    });
+
+    await callTool('conclude_hook.propose', { hypothesis: 'test onConclude' });
+    await callTool('conclude_hook.setup_and_run');
+    await callTool('conclude_hook.conclude', {
+      conclusion: 'it worked',
+      verdict: 'improved',
+    });
+
+    expect(concludedExperiment).toBeDefined();
+    expect(concludedExperiment.verdict).toBe('improved');
+    expect(concludedExperiment.conclusion).toBe('it worked');
   });
 });

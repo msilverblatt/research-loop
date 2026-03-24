@@ -1,8 +1,7 @@
 import { workflow, StepResult, resource, prompt } from 'protomcp';
 import type { ToolContext } from 'protomcp';
-import { z } from 'zod';
 
-import type { ResearchLoopOptions, ExperimentContext, ExperimentSummary } from './types.js';
+import type { ResearchLoopOptions, ExperimentContext } from './types.js';
 import { mergeProposeSchema, mergeRunSchema, mergeConcludeSchema } from './schema.js';
 import { ExperimentStateManager } from './state.js';
 import { checkPreviousConcluded, checkChangeDetected } from './gates.js';
@@ -68,14 +67,16 @@ export function researchLoop(options: ResearchLoopOptions): void {
           // Gate: previous experiment must be concluded
           checkPreviousConcluded(state);
 
+          // Extract parent from args
+          const { hypothesis, description: desc, parent, ...domainArgs } = args;
+
           // Resolve dynamic baseline
           if (getBaseline) {
-            state.setBaseline(getBaseline());
+            state.setBaseline(getBaseline(parent));
           }
 
           // Create experiment
-          const { hypothesis, description: desc, ...domainArgs } = args;
-          state.create(hypothesis, domainArgs);
+          state.create(hypothesis, domainArgs, parent);
           if (desc) state.current()!.description = desc;
 
           // Domain hook
@@ -127,70 +128,34 @@ export function researchLoop(options: ResearchLoopOptions): void {
 
       conclude: {
         description: 'Record your conclusion and verdict for this experiment.',
-        next: ['promote', 'discard'],
+        terminal: true,
         args: concludeSchema,
         handler: (args: any, ctx: ToolContext) => {
           const { conclusion, verdict } = args;
 
-          // Mark as completed with verdict, but do NOT finalize yet.
-          // The experiment stays "current" until promote or discard.
+          // Mark as completed with verdict
           state.conclude(verdict, conclusion);
+
+          // Capture context before finalize clears current
+          const concludeCtx = buildCtx(ctx);
+
+          // Finalize: move experiment to history
+          const summary = state.finalize()!;
+
+          // Fire onConclude hook
+          if (hooks.onConclude) {
+            hooks.onConclude(summary, concludeCtx);
+          }
 
           // Domain logging
           if (hooks.onLog) {
-            const preview: ExperimentSummary = {
-              id: state.current()!.id,
-              hypothesis: state.current()!.hypothesis,
-              verdict,
-              conclusion,
-              evalResult: state.current()!.evalResult,
-              runResult: state.current()!.runResult,
-              timestamp: new Date().toISOString(),
-            };
-            hooks.onLog(preview, buildCtx(ctx));
+            hooks.onLog(summary, concludeCtx);
           }
 
           return new StepResult(
-            `Experiment ${state.current()!.id} concluded.\n` +
+            `Experiment ${summary.id} concluded.\n` +
             `Verdict: ${verdict}\n` +
-            `Conclusion: ${conclusion}\n\n` +
-            `Next: promote to adopt changes, or discard to revert.`
-          );
-        },
-      },
-
-      promote: {
-        description: 'Adopt this experiment\'s changes as the new baseline.',
-        terminal: true,
-        args: z.object({}),
-        handler: (_args: any, ctx: ToolContext) => {
-          // Finalize: move experiment to history
-          const summary = state.finalize()!;
-
-          if (hooks.onPromote) {
-            hooks.onPromote(summary, buildCtx(ctx));
-          }
-
-          return new StepResult(
-            `Experiment ${summary.id} promoted. Changes are now the baseline.`
-          );
-        },
-      },
-
-      discard: {
-        description: 'Discard this experiment\'s changes.',
-        terminal: true,
-        args: z.object({}),
-        handler: (_args: any, ctx: ToolContext) => {
-          // Finalize: move experiment to history
-          const summary = state.finalize()!;
-
-          if (hooks.onDiscard) {
-            hooks.onDiscard(summary, buildCtx(ctx));
-          }
-
-          return new StepResult(
-            `Experiment ${summary.id} discarded. Baseline unchanged.`
+            `Conclusion: ${conclusion}`
           );
         },
       },

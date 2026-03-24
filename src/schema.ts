@@ -19,6 +19,7 @@ export function mergeProposeSchema(
   const pluginFields = z.object({
     hypothesis: z.string().min(1, 'Hypothesis is required'),
     description: z.string().optional(),
+    parent: z.string().optional(),
   });
 
   if (!domainSchema) return pluginFields;

@@ -11,7 +11,7 @@ import { VERDICTS, STATUSES, PLUGIN_OWNED_FIELDS } from '../src/types.js';
 
 describe('type constants', () => {
   it('defines all verdict values', () => {
-    expect(VERDICTS).toEqual(['keep', 'discard', 'inconclusive']);
+    expect(VERDICTS).toEqual(['improved', 'degraded', 'inconclusive', 'mixed']);
   });
 
   it('defines all status values', () => {
@@ -19,6 +19,6 @@ describe('type constants', () => {
   });
 
   it('defines plugin-owned field names for collision detection', () => {
-    expect(PLUGIN_OWNED_FIELDS).toEqual(['hypothesis', 'description', 'conclusion', 'verdict']);
+    expect(PLUGIN_OWNED_FIELDS).toEqual(['hypothesis', 'description', 'conclusion', 'verdict', 'parent']);
   });
 });

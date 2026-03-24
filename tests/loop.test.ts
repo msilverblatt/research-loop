@@ -30,7 +30,7 @@ describe('researchLoop', () => {
     expect(workflows[0].name).toBe('test');
   });
 
-  it('creates 5 workflow steps: propose, setup_and_run, conclude, promote, discard', () => {
+  it('creates 3 workflow steps: propose, setup_and_run, conclude', () => {
     researchLoop({
       name: 'test',
       hooks: { onRun: () => 'result' },
@@ -42,8 +42,6 @@ describe('researchLoop', () => {
       'propose',
       'setup_and_run',
       'conclude',
-      'promote',
-      'discard',
     ]);
   });
 
@@ -69,17 +67,15 @@ describe('researchLoop', () => {
     expect(run!.noCancel).toBe(true);
   });
 
-  it('promote and discard are terminal', () => {
+  it('conclude is terminal', () => {
     researchLoop({
       name: 'test',
       hooks: { onRun: () => 'result' },
     });
 
     const workflows = getRegisteredWorkflows();
-    const promote = workflows[0].steps.find((s: any) => s.name === 'promote');
-    const discard = workflows[0].steps.find((s: any) => s.name === 'discard');
-    expect(promote!.terminal).toBe(true);
-    expect(discard!.terminal).toBe(true);
+    const conclude = workflows[0].steps.find((s: any) => s.name === 'conclude');
+    expect(conclude!.terminal).toBe(true);
   });
 
   it('registers plugin resources', () => {

@@ -28,11 +28,30 @@ describe('mergeProposeSchema', () => {
     expect(() => schema.parse({})).toThrow();
   });
 
+  it('accepts optional parent field', () => {
+    const schema = mergeProposeSchema();
+    const parsed = schema.parse({ hypothesis: 'test', parent: 'exp-1' });
+    expect(parsed.parent).toBe('exp-1');
+  });
+
+  it('parent field is optional', () => {
+    const schema = mergeProposeSchema();
+    const parsed = schema.parse({ hypothesis: 'test' });
+    expect(parsed.parent).toBeUndefined();
+  });
+
   it('throws on collision with plugin-owned field', () => {
     const domainSchema = z.object({
       hypothesis: z.string(),
     });
     expect(() => mergeProposeSchema(domainSchema)).toThrow(/hypothesis/);
+  });
+
+  it('throws on collision with parent field', () => {
+    const domainSchema = z.object({
+      parent: z.string(),
+    });
+    expect(() => mergeProposeSchema(domainSchema)).toThrow(/parent/);
   });
 });
 
@@ -58,10 +77,10 @@ describe('mergeConcludeSchema', () => {
     const schema = mergeConcludeSchema();
     const parsed = schema.parse({
       conclusion: 'it worked',
-      verdict: 'keep',
+      verdict: 'improved',
     });
     expect(parsed.conclusion).toBe('it worked');
-    expect(parsed.verdict).toBe('keep');
+    expect(parsed.verdict).toBe('improved');
   });
 
   it('merges domain fields', () => {
@@ -71,7 +90,7 @@ describe('mergeConcludeSchema', () => {
     const schema = mergeConcludeSchema(domainSchema);
     const parsed = schema.parse({
       conclusion: 'it worked',
-      verdict: 'keep',
+      verdict: 'improved',
       next_steps: ['try more'],
     });
     expect(parsed.next_steps).toEqual(['try more']);

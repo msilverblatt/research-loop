@@ -65,7 +65,7 @@ describe('buildPluginResources', () => {
   it('history resource returns experiment summaries', () => {
     state.create('h1');
     state.transition('running');
-    state.conclude('keep', 'done');
+    state.conclude('improved', 'done');
     state.finalize();
     const resources = buildPluginResources(state, {});
     const history = resources.find((r) => r.uri === 'experiment://history')!;

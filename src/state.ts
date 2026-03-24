@@ -20,13 +20,14 @@ export class ExperimentStateManager {
     this._counter = options.startCounter ?? 0;
   }
 
-  create(hypothesis: string, proposeArgs?: Record<string, unknown>): ExperimentState {
+  create(hypothesis: string, proposeArgs?: Record<string, unknown>, parent?: string): ExperimentState {
     this._counter++;
     this._current = {
       id: `exp-${this._counter}`,
       hypothesis,
       status: 'proposed',
       proposeArgs,
+      parent,
     };
     return this._current;
   }
@@ -68,6 +69,7 @@ export class ExperimentStateManager {
     const summary: ExperimentSummary = {
       id: this._current.id,
       hypothesis: this._current.hypothesis,
+      parent: this._current.parent,
       verdict: this._current.verdict,       // undefined for cancelled experiments
       conclusion: this._conclusion ?? '',
       evalResult: this._current.evalResult,
