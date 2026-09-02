@@ -10,7 +10,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "protomcp": "file:./protomcp/sdk/typescript",
+    "protomcp": "^0.3.0",
     "zod": "^3.22.0"
   },
   "devDependencies": {
